@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Student Planner</title>
+  <meta name="description" content="จัดการรายวิชา งาน และกำหนดส่งไว้ในที่เดียว" />
+
+  <!-- ทำให้เป็นแอปบนหน้าจอโฮม -->
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#8b7cf6" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Planner" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+
+  <!-- หน้าโหลดตอนเริ่ม -->
+  <div id="splash" class="splash">
+    <div class="splash-logo">📚</div>
+    <p>กำลังโหลด...</p>
+  </div>
+
+  <!-- ===== หน้าเข้าสู่ระบบ / สมัครสมาชิก ===== -->
+  <main id="auth-view" class="auth-wrap" hidden>
+    <section class="auth-card">
+      <div class="brand">
+        <span class="brand-icon">📚</span>
+        <h1>Student Planner</h1>
+        <p>จัดการวิชา งาน และกำหนดส่งไว้ในที่เดียว</p>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="login" type="button">เข้าสู่ระบบ</button>
+        <button class="tab" data-tab="register" type="button">สมัครสมาชิก</button>
+      </div>
+
+      <p id="auth-msg" class="msg" hidden></p>
+
+      <!-- เข้าสู่ระบบ -->
+      <form id="login-form" class="form" data-panel="login">
+        <label>อีเมล
+          <input type="email" name="email" placeholder="you@email.com" autocomplete="email" required />
+        </label>
+        <label>รหัสผ่าน
+          <input type="password" name="password" placeholder="รหัสผ่านของคุณ" autocomplete="current-password" required />
+        </label>
+        <button class="btn primary" type="submit">เข้าสู่ระบบ</button>
+        <button class="link" type="button" data-tab="reset">ลืมรหัสผ่าน?</button>
+      </form>
+
+      <!-- สมัครสมาชิก -->
+      <form id="register-form" class="form" data-panel="register" hidden>
+        <label>ชื่อที่ใช้แสดง
+          <input type="text" name="name" placeholder="เช่น น้องแพลน" autocomplete="name" required />
+        </label>
+        <label>อีเมล
+          <input type="email" name="email" placeholder="you@email.com" autocomplete="email" required />
+        </label>
+        <label>รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)
+          <input type="password" name="password" minlength="8" placeholder="ตั้งรหัสผ่าน" autocomplete="new-password" required />
+        </label>
+        <button class="btn primary" type="submit">สร้างบัญชี</button>
+      </form>
+
+      <!-- ลืมรหัสผ่าน -->
+      <form id="reset-form" class="form" data-panel="reset" hidden>
+        <p class="hint">กรอกอีเมลที่สมัครไว้ เราจะส่งลิงก์ตั้งรหัสผ่านใหม่ให้</p>
+        <label>อีเมล
+          <input type="email" name="email" placeholder="you@email.com" autocomplete="email" required />
+        </label>
+        <button class="btn primary" type="submit">ส่งลิงก์รีเซ็ตรหัสผ่าน</button>
+        <button class="link" type="button" data-tab="login">← กลับไปเข้าสู่ระบบ</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- ===== หน้ารอยืนยันอีเมล ===== -->
+  <main id="verify-view" class="auth-wrap" hidden>
+    <section class="auth-card center">
+      <div class="big-emoji">💌</div>
+      <h2>ยืนยันอีเมลของคุณ</h2>
+      <p class="hint">เราส่งลิงก์ยืนยันไปที่<br /><strong id="verify-email"></strong><br />กดลิงก์ในอีเมล (ดูในกล่องสแปมด้วยนะ) แล้วกลับมากดปุ่มด้านล่าง</p>
+      <p id="verify-msg" class="msg" hidden></p>
+      <button id="verify-check" class="btn primary" type="button">ฉันยืนยันแล้ว</button>
+      <button id="verify-resend" class="btn ghost" type="button">ส่งอีเมลยืนยันอีกครั้ง</button>
+      <button id="verify-logout" class="link" type="button">ออกจากระบบ</button>
+    </section>
+  </main>
+
+  <!-- ===== ตัวแอปหลัก ===== -->
+  <div id="app-view" class="app" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-brand"><span>📚</span> Student Planner</div>
+      <nav id="side-nav" class="nav"></nav>
+      <button id="side-logout" class="nav-item logout" type="button">
+        <span class="ico" data-icon="logout"></span><span>ออกจากระบบ</span>
+      </button>
+    </aside>
+
+    <div class="content">
+      <header class="topbar">
+        <h1 id="page-title">หน้าหลัก</h1>
+        <a class="avatar" href="#settings" id="top-avatar" aria-label="โปรไฟล์">?</a>
+      </header>
+      <main id="page" class="page"></main>
+    </div>
+
+    <nav id="bottom-nav" class="bottom-nav"></nav>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
