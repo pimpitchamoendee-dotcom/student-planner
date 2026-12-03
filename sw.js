@@ -1,7 +1,7 @@
 // Service Worker: ทำให้เปิดแอปได้เร็วและติดตั้งลงหน้าจอโฮมได้
 // เปลี่ยนเลขเวอร์ชันนี้ทุกครั้งที่แก้ไฟล์ เพื่อให้มือถือโหลดไฟล์ใหม่
-const CACHE = "student-planner-v2";
-const SHELL = ["./", "./index.html", "./style.css", "./app.js", "./firebase-config.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const CACHE = "student-planner-v3";
+const SHELL = ["./", "./index.html", "./style.css", "./app.js", "./firebase-config.js", "./config.js", "./util.js", "./api.js", "./ui.js", "./views.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

@@ -5,16 +5,21 @@ import {
   signOut, sendEmailVerification, sendPasswordResetEmail, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { $, $$, todayKey, parseKey } from "./util.js";
+import { api, setTokenGetter, errMsg, ApiError } from "./api.js";
+import { toast, openModal, confirmDialog } from "./ui.js";
+import * as V from "./views.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 auth.languageCode = "th"; // อีเมลที่ Firebase ส่งจะเป็นภาษาไทย
 
-// ---------- ตัวช่วยเล็ก ๆ ----------
-const $ = (s, el = document) => el.querySelector(s);
-const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+setTokenGetter(async (force) => {
+  if (!auth.currentUser) throw new ApiError("unauthorized");
+  return auth.currentUser.getIdToken(force);
+});
 
+// ---------- ข้อความ error ของหน้า Auth ----------
 const ERRORS = {
   "auth/invalid-email": "รูปแบบอีเมลไม่ถูกต้อง",
   "auth/missing-password": "กรุณากรอกรหัสผ่าน",
@@ -40,7 +45,7 @@ async function withBusy(btn, fn) {
   try { await fn(); } finally { btn.disabled = false; }
 }
 
-// ---------- ไอคอน (SVG) ----------
+// ---------- ไอคอนเมนู ----------
 const ICONS = {
   home: '<path d="M3 11l9-8 9 8v9a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
@@ -51,7 +56,6 @@ const ICONS = {
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
 
-// ---------- หน้าต่าง ๆ ในแอป ----------
 const NAV = [
   { key: "dashboard", label: "หน้าหลัก", icon: "home" },
   { key: "subjects", label: "รายวิชา", icon: "book" },
@@ -59,14 +63,48 @@ const NAV = [
   { key: "calendar", label: "ปฏิทิน", icon: "calendar" },
   { key: "settings", label: "โปรไฟล์", icon: "user" }
 ];
+const TITLES = { dashboard: "หน้าหลัก", subjects: "รายวิชา", tasks: "งาน", calendar: "ปฏิทิน", settings: "โปรไฟล์" };
 
+// ---------- ข้อมูลที่แอปถืออยู่ ----------
+const now = new Date();
+const loadPref = (k, def) => { try { return localStorage.getItem("sp_" + k) || def; } catch { return def; } };
+const savePref = (k, v) => { try { localStorage.setItem("sp_" + k, v); } catch { /* ไม่เป็นไร */ } };
+
+const state = {
+  uid: null, loaded: false, loading: false, error: null, lastLoad: 0,
+  user: null, subjects: [], tasks: [],
+  filters: { status: "open", subject: "", type: "" },
+  cal: { y: now.getFullYear(), m: now.getMonth(), selected: todayKey(), colorBy: loadPref("calColor", "subject") === "type" ? "type" : "subject" }
+};
+
+// เก็บสำเนาไว้ในเครื่องให้เปิดแอปแล้วเห็นข้อมูลเร็ว (ล้างทิ้งเมื่อออกจากระบบ)
+const cacheKey = (uid) => "sp_cache_v1_" + uid;
+function saveCache() {
+  try {
+    if (state.uid) localStorage.setItem(cacheKey(state.uid), JSON.stringify({ user: state.user, subjects: state.subjects, tasks: state.tasks }));
+  } catch { /* ไม่เป็นไร */ }
+}
+function loadCache(uid) {
+  try { return JSON.parse(localStorage.getItem(cacheKey(uid)) || "null"); } catch { return null; }
+}
+function clearAllCache() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith("sp_cache_")).forEach((k) => localStorage.removeItem(k)); } catch { /* ไม่เป็นไร */ }
+}
+function resetState() {
+  Object.assign(state, { uid: null, loaded: false, loading: false, error: null, user: null, subjects: [], tasks: [] });
+  state.filters = { status: "open", subject: "", type: "" };
+}
+
+const displayName = () => (state.user && state.user.name) || (auth.currentUser && (auth.currentUser.displayName || auth.currentUser.email.split("@")[0])) || "";
+
+// ---------- ติดตั้งลงหน้าจอโฮม ----------
 let deferredInstall = null;
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredInstall = e;
-  if (location.hash.slice(1) === "dashboard" || !location.hash) route();
+  const key = location.hash.slice(1);
+  if (key === "dashboard" || key === "settings" || !key) route(true);
 });
-
 const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 
@@ -81,41 +119,25 @@ function installCard() {
   return "";
 }
 
-const PAGES = {
-  dashboard() {
-    const user = auth.currentUser;
-    const name = esc(user.displayName || user.email.split("@")[0]);
-    return `
-      <section class="card hero"><h2>สวัสดี ${name} 👋</h2><p>ยินดีต้อนรับสู่ Student Planner</p></section>
-      <section class="stats">
-        <div class="stat s1"><b>0</b><span>งานทั้งหมด</span></div>
-        <div class="stat s2"><b>0</b><span>ครบกำหนดวันนี้</span></div>
-        <div class="stat s3"><b>0</b><span>ใกล้ถึงกำหนด</span></div>
-        <div class="stat s4"><b>0</b><span>รายวิชา</span></div>
-      </section>
-      ${installCard()}
-      <section class="card"><h2>งานที่ใกล้ถึงกำหนดส่ง</h2><p>ยังไม่มีข้อมูล (จะเชื่อมกับ Google Sheets ในขั้นถัดไป)</p></section>`;
-  },
-  subjects() { return placeholder("📖", "รายวิชา", "ส่วนเพิ่ม/แก้ไข/ลบรายวิชา จะมาในขั้นที่ 4"); },
-  tasks() { return placeholder("✅", "งาน", "ส่วนจัดการงานและกำหนดส่ง จะมาในขั้นที่ 4"); },
-  calendar() { return placeholder("🗓️", "ปฏิทิน", "ปฏิทินรายเดือน จะมาในขั้นที่ 4"); },
-  settings() {
-    const u = auth.currentUser;
-    return `
-      <section class="card">
-        <h2>ข้อมูลสมาชิก</h2>
-        <div class="row"><span>ชื่อ</span><span>${esc(u.displayName || "-")}</span></div>
-        <div class="row"><span>อีเมล</span><span>${esc(u.email)}</span></div>
-        <div class="row"><span>สถานะอีเมล</span><span>${u.emailVerified ? "ยืนยันแล้ว ✅" : "ยังไม่ยืนยัน"}</span></div>
-      </section>
-      ${installCard()}
-      <button class="btn danger" id="settings-logout" type="button">ออกจากระบบ</button>`;
-  }
-};
-const TITLES = { dashboard: "หน้าหลัก", subjects: "รายวิชา", tasks: "งาน", calendar: "ปฏิทิน", settings: "โปรไฟล์" };
+// ---------- วาดหน้า ----------
+function currentKey() {
+  const k = location.hash.slice(1);
+  return TITLES[k] ? k : "dashboard";
+}
 
-function placeholder(emoji, title, text) {
-  return `<section class="card placeholder"><div class="big-emoji">${emoji}</div><h2>${title}</h2><p>${text}</p></section>`;
+function pageHTML(key) {
+  if (key === "settings") {
+    const u = auth.currentUser;
+    return V.settingsView({ name: displayName(), email: u.email, verified: u.emailVerified, install: installCard() });
+  }
+  if (!state.loaded) return state.error ? V.errorView(state.error) : V.loadingView();
+  if (state.filters.subject && !state.subjects.some((s) => s.id === state.filters.subject)) state.filters.subject = "";
+  switch (key) {
+    case "subjects": return V.subjectsView(state);
+    case "tasks": return V.tasksView(state);
+    case "calendar": return V.calendarView(state);
+    default: return V.dashboardView(state, { name: displayName(), install: installCard() });
+  }
 }
 
 function buildNav() {
@@ -125,24 +147,59 @@ function buildNav() {
   $$("[data-icon]").forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
 }
 
-function route() {
+function route(keepScroll = false) {
   if (!auth.currentUser || $("#app-view").hidden) return;
-  let key = location.hash.slice(1);
-  if (!PAGES[key]) key = "dashboard";
+  const key = currentKey();
+  const y = window.scrollY;
   $("#page-title").textContent = TITLES[key];
-  $("#page").innerHTML = PAGES[key]();
+  $("#page").innerHTML = pageHTML(key);
   $$(".nav-item[data-key]").forEach((a) => a.classList.toggle("active", a.dataset.key === key));
-  window.scrollTo(0, 0);
+  $("#fab").hidden = !["dashboard", "tasks", "calendar"].includes(key);
+  window.scrollTo(0, keepScroll ? y : 0);
 
   $("#install-btn")?.addEventListener("click", async () => {
     deferredInstall.prompt();
     await deferredInstall.userChoice;
     deferredInstall = null;
-    route();
+    route(true);
   });
   $("#settings-logout")?.addEventListener("click", () => signOut(auth));
 }
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => route());
+
+// ---------- โหลดข้อมูลจากหลังบ้าน ----------
+async function refresh() {
+  if (state.loading) return;
+  state.loading = true;
+  if (!state.loaded) { state.error = null; route(true); }
+  try {
+    const d = await api("bootstrap");
+    state.user = d.user;
+    state.subjects = d.subjects;
+    state.tasks = d.tasks;
+    state.loaded = true;
+    state.error = null;
+    state.lastLoad = Date.now();
+    saveCache();
+    updateAvatar();
+  } catch (e) {
+    if (!state.loaded) state.error = errMsg(e);
+    else toast(errMsg(e), "error");
+  } finally {
+    state.loading = false;
+    route(true);
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.uid && state.loaded && Date.now() - state.lastLoad > 120000) refresh();
+});
+
+function updateAvatar() {
+  // ข้ามสระหน้า (เ แ โ ใ ไ) ให้ไอคอนขึ้นเป็นพยัญชนะตัวแรกของชื่อ
+  const name = (displayName() || "?").trim().replace(/^[เแโใไ]+/, "");
+  $("#top-avatar").textContent = (name.charAt(0) || "?").toUpperCase();
+}
 
 // ---------- สลับหน้าจอหลัก ----------
 function show(view) {
@@ -153,19 +210,211 @@ function show(view) {
 }
 
 function showForUser(user) {
-  if (!user) return show("auth");
+  if (!user) {
+    resetState();
+    clearAllCache();
+    return show("auth");
+  }
   if (!user.emailVerified) {
     $("#verify-email").textContent = user.email;
     setMsg($("#verify-msg"), "");
     return show("verify");
   }
-  const initial = (user.displayName || user.email || "?").trim().charAt(0).toUpperCase();
-  $("#top-avatar").textContent = initial;
+  if (state.uid !== user.uid) {
+    resetState();
+    state.uid = user.uid;
+    const c = loadCache(user.uid);
+    if (c && Array.isArray(c.subjects) && Array.isArray(c.tasks)) Object.assign(state, { user: c.user, subjects: c.subjects, tasks: c.tasks, loaded: true });
+  }
+  updateAvatar();
   show("app");
   route();
+  refresh();
+}
+onAuthStateChanged(auth, showForUser);
+
+// ---------- การกระทำ (คลิกปุ่มต่าง ๆ) ----------
+function upsertLocal(list, item) {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i >= 0) list[i] = item; else list.push(item);
 }
 
-onAuthStateChanged(auth, showForUser);
+async function toggleTask(id) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  const next = !t.done;
+  t.done = next;
+  saveCache();
+  route(true);
+  try {
+    await api("task.done", { id, done: next });
+  } catch (e) {
+    const again = state.tasks.find((x) => x.id === id);
+    if (again) again.done = !next;
+    saveCache();
+    route(true);
+    toast(errMsg(e), "error");
+  }
+}
+
+function formBusy(form, busy) {
+  const b = form.querySelector("[type=submit]");
+  b.disabled = busy;
+  b.textContent = busy ? "กำลังบันทึก..." : "บันทึก";
+}
+function formError(form, text) {
+  const el = form.querySelector("[data-form-msg]");
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function openSubjectModal(sb) {
+  const m = openModal({ title: sb ? "แก้ไขรายวิชา" : "เพิ่มรายวิชา", body: V.subjectForm(sb) });
+  const form = $("#subject-form", m.el);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    if (!String(fd.get("name")).trim()) return formError(form, "กรุณากรอกชื่อวิชา");
+    formBusy(form, true);
+    formError(form, "");
+    try {
+      const d = await api("subject.save", {
+        id: sb ? sb.id : undefined,
+        name: fd.get("name"), code: fd.get("code"), teacher: fd.get("teacher"), note: fd.get("note"), color: fd.get("color")
+      });
+      upsertLocal(state.subjects, d.subject);
+      saveCache();
+      m.close();
+      route(true);
+      toast(sb ? "แก้ไขรายวิชาแล้ว" : "เพิ่มรายวิชาแล้ว");
+    } catch (err) {
+      formError(form, errMsg(err));
+    } finally {
+      formBusy(form, false);
+    }
+  });
+
+  form.querySelector('[data-act="delete"]')?.addEventListener("click", async () => {
+    const n = state.tasks.filter((t) => t.subjectId === sb.id).length;
+    const ok = await confirmDialog({
+      title: "ลบรายวิชา?",
+      message: n ? `ลบ "${sb.name}" จะลบงานในวิชานี้อีก ${n} งานด้วย และกู้คืนไม่ได้` : `ลบ "${sb.name}" ใช่หรือไม่`,
+      okText: "ลบ", danger: true
+    });
+    if (!ok) return;
+    try {
+      await api("subject.delete", { id: sb.id });
+      state.subjects = state.subjects.filter((x) => x.id !== sb.id);
+      state.tasks = state.tasks.filter((t) => t.subjectId !== sb.id);
+      saveCache();
+      m.close();
+      route(true);
+      toast("ลบรายวิชาแล้ว");
+    } catch (err) {
+      formError(form, errMsg(err));
+    }
+  });
+}
+
+function openTaskModal(task, presetDate) {
+  const m = openModal({ title: task ? "แก้ไขงาน" : "เพิ่มงานใหม่", body: V.taskForm(state, task, presetDate) });
+  const form = $("#task-form", m.el);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    if (!String(fd.get("title")).trim()) return formError(form, "กรุณากรอกชื่องาน");
+    if (!fd.get("date") || !fd.get("time")) return formError(form, "กรุณาเลือกวันที่และเวลาส่ง");
+    formBusy(form, true);
+    formError(form, "");
+    try {
+      const d = await api("task.save", {
+        id: task ? task.id : undefined,
+        subjectId: fd.get("subjectId"), title: fd.get("title"), type: fd.get("type"),
+        dueAt: `${fd.get("date")}T${fd.get("time")}`, priority: fd.get("priority"), note: fd.get("note"),
+        done: task ? !!form.elements.done.checked : false
+      });
+      upsertLocal(state.tasks, d.task);
+      saveCache();
+      m.close();
+      route(true);
+      toast(task ? "แก้ไขงานแล้ว" : "เพิ่มงานแล้ว");
+    } catch (err) {
+      formError(form, errMsg(err));
+    } finally {
+      formBusy(form, false);
+    }
+  });
+
+  form.querySelector('[data-act="delete"]')?.addEventListener("click", async () => {
+    const ok = await confirmDialog({ title: "ลบงานนี้?", message: `ลบ "${task.title}" ใช่หรือไม่`, okText: "ลบ", danger: true });
+    if (!ok) return;
+    try {
+      await api("task.delete", { id: task.id });
+      state.tasks = state.tasks.filter((x) => x.id !== task.id);
+      saveCache();
+      m.close();
+      route(true);
+      toast("ลบงานแล้ว");
+    } catch (err) {
+      formError(form, errMsg(err));
+    }
+  });
+}
+
+function shiftMonth(delta) {
+  const d = new Date(state.cal.y, state.cal.m + delta, 1);
+  state.cal.y = d.getFullYear();
+  state.cal.m = d.getMonth();
+}
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-action]");
+  if (!el || !$("#app-view").contains(el)) return;
+  const { action, id, date, value } = el.dataset;
+  switch (action) {
+    case "toggle-task": toggleTask(id); break;
+    case "edit-task": { const t = state.tasks.find((x) => x.id === id); if (t) openTaskModal(t); break; }
+    case "new-task": openTaskModal(null, date || (currentKey() === "calendar" ? state.cal.selected : todayKey())); break;
+    case "new-subject": openSubjectModal(null); break;
+    case "edit-subject": { const s = state.subjects.find((x) => x.id === id); if (s) openSubjectModal(s); break; }
+    case "view-subject-tasks":
+      state.filters = { status: "open", subject: id, type: "" };
+      if (currentKey() === "tasks") route(); else location.hash = "#tasks";
+      break;
+    case "set-status": state.filters.status = value; route(true); break;
+    case "cal-prev": shiftMonth(-1); route(true); break;
+    case "cal-next": shiftMonth(1); route(true); break;
+    case "cal-today": {
+      const t = new Date();
+      Object.assign(state.cal, { y: t.getFullYear(), m: t.getMonth(), selected: todayKey() });
+      route(true);
+      break;
+    }
+    case "cal-select": {
+      state.cal.selected = date;
+      const d = parseKey(date);
+      if (d.getMonth() !== state.cal.m || d.getFullYear() !== state.cal.y) { state.cal.y = d.getFullYear(); state.cal.m = d.getMonth(); }
+      route(true);
+      break;
+    }
+    case "cal-colorby": state.cal.colorBy = value; savePref("calColor", value); route(true); break;
+    case "retry": refresh(); break;
+  }
+});
+
+// กด Enter บนการ์ดที่โฟกัสอยู่ = เปิดดู/แก้ไข
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const el = e.target;
+  if (el.matches && el.matches(".task[data-action], .subject[data-action]")) el.click();
+});
+
+document.addEventListener("change", (e) => {
+  const f = e.target.dataset && e.target.dataset.filter;
+  if (f && $("#app-view").contains(e.target)) { state.filters[f] = e.target.value; route(true); }
+});
 
 // ---------- ฟอร์มเข้าสู่ระบบ / สมัคร / รีเซ็ต ----------
 function switchTab(name) {
